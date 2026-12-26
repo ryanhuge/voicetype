@@ -6,7 +6,7 @@ VoiceType 打包腳本
   python build.py
 
 產出：
-  dist/VoiceType.exe  (單一可執行檔)
+  dist/windows/VoiceType.exe  (單一可執行檔)
 
 需求：
   pip install pyinstaller
@@ -15,12 +15,10 @@ VoiceType 打包腳本
 import os
 import sys
 import subprocess
-import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).parent
-DIST = ROOT / "dist"
-BUILD = ROOT / "build"
+DIST = ROOT / "dist" / "windows"
 
 
 def check_pyinstaller():
@@ -40,11 +38,8 @@ def build():
 
     check_pyinstaller()
 
-    # 清理舊的打包檔案
-    for d in [DIST, BUILD]:
-        if d.exists():
-            shutil.rmtree(d)
-            print(f"[CLEAN] {d}")
+    if sys.platform != "win32":
+        raise SystemExit("Use the macOS or Ubuntu platform build script.")
 
     # 確認 icon 存在，沒有就建立一個
     icon_path = ROOT / "assets" / "icon.ico"
@@ -54,6 +49,8 @@ def build():
     # PyInstaller 指令
     cmd = [
         sys.executable, "-m", "PyInstaller",
+        "--noconfirm",
+        "--distpath=dist/windows",
         "--onefile",                        # 單一 exe
         "--windowed",                       # 不顯示 console（系統托盤模式）
         "--name=VoiceType",                 # exe 名稱
@@ -119,10 +116,10 @@ def build():
             print(f"\n  Double-click VoiceType.exe to start")
             print(f"  First run will auto-open settings page")
         else:
-            print("[ERROR] Build seemed to succeed but exe not found")
+            raise SystemExit("Missing VoiceType.exe")
     else:
         print(f"\n[ERROR] Build failed (exit code: {result.returncode})")
-        print("   Check error messages above")
+        raise SystemExit(result.returncode)
 
 
 def create_default_icon(icon_path: Path):

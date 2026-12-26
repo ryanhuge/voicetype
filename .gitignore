@@ -21,3 +21,6 @@ config.json
 # OS
 Thumbs.db
 Desktop.ini
+.venv-mac/
+.venv/
+!packaging/macos/VoiceType.spec

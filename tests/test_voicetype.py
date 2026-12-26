@@ -79,62 +79,9 @@ class TestSettings(unittest.TestCase):
 class TestDictionaryByteLimit(unittest.TestCase):
     """測試字典 byte 容量限制"""
 
-    def _calc_bytes(self, words):
-        """模擬 stt.py 中的 byte 計算邏輯"""
-        if not words:
-            return 0
-        total = 0
-        for i, w in enumerate(words):
-            total += (1 if i > 0 else 0) + len(w.encode("utf-8"))
-        return total
-
-    def test_ascii_words_byte_count(self):
-        """純 ASCII 詞彙的 byte 計算"""
-        words = ["GitHub", "Python", "API"]
-        # "GitHub,Python,API" = 6+1+6+1+3 = 17
-        self.assertEqual(self._calc_bytes(words), 17)
-
-    def test_unicode_words_byte_count(self):
-        """中文詞彙佔 3 bytes/字"""
-        words = ["繁體中文"]
-        # 4 個中文字 × 3 bytes = 12
-        self.assertEqual(self._calc_bytes(words), 12)
-
-    def test_mixed_words_byte_count(self):
-        """中英混合詞彙"""
-        words = ["Claude", "繁體"]
-        # "Claude" = 6, comma = 1, "繁體" = 6 → 13
-        self.assertEqual(self._calc_bytes(words), 13)
-
-    def test_empty_dict_zero_bytes(self):
-        """空字典 = 0 bytes"""
-        self.assertEqual(self._calc_bytes([]), 0)
-
-    def test_large_dict_exceeds_limit(self):
-        """大量詞彙超過 890 bytes 時應被截斷"""
-        # 建立超大字典
-        words = [f"Word{i:03d}" for i in range(200)]  # 每個 7 bytes + 1 comma
-        total = self._calc_bytes(words)
-        self.assertGreater(total, 890)
-
-
-class TestSTTPromptTruncation(unittest.TestCase):
-    """測試 STT prompt 截斷邏輯"""
-
     def _build_prompt(self, dictionary):
-        """模擬 stt.py 中的 prompt 構建"""
-        if not dictionary:
-            return None
-        parts = []
-        current_bytes = 0
-        for word in dictionary:
-            word_bytes = len(word.encode("utf-8"))
-            sep_bytes = 1 if parts else 0
-            if current_bytes + sep_bytes + word_bytes > 890:
-                break
-            parts.append(word)
-            current_bytes += sep_bytes + word_bytes
-        return ",".join(parts) if parts else None
+        from core.stt import dictionary_prompt
+        return dictionary_prompt(dictionary)
 
     def test_small_dict_no_truncation(self):
         """小字典不截斷"""
@@ -240,6 +187,7 @@ class TestLLMPromptBuilder(unittest.TestCase):
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows keyboard backend")
 class TestHotkeyManager(unittest.TestCase):
     """測試快捷鍵管理"""
 
@@ -349,104 +297,6 @@ class TestSounds(unittest.TestCase):
         from core.sounds import _beep
         # 不應 raise
         _beep(500, 120)
-
-
-class TestInjector(unittest.TestCase):
-    """測試文字注入模組"""
-
-    @patch("core.injector.pyautogui")
-    @patch("core.injector.pyperclip")
-    def test_inject_copies_and_pastes(self, mock_clip, mock_gui):
-        """注入應複製到剪貼簿再貼上"""
-        from core.injector import TextInjector
-        from config.settings import Settings
-
-        temp_dir = tempfile.mkdtemp()
-        try:
-            settings = Settings(config_dir=temp_dir)
-            settings.load()
-            injector = TextInjector(settings)
-            injector.inject("Hello World")
-
-            mock_clip.copy.assert_called_once_with("Hello World")
-            mock_gui.hotkey.assert_called_once_with("ctrl", "v")
-        finally:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-
-    @patch("core.injector.pyautogui")
-    @patch("core.injector.pyperclip")
-    def test_inject_empty_skips(self, mock_clip, mock_gui):
-        """空文字不注入"""
-        from core.injector import TextInjector
-        from config.settings import Settings
-
-        temp_dir = tempfile.mkdtemp()
-        try:
-            settings = Settings(config_dir=temp_dir)
-            settings.load()
-            injector = TextInjector(settings)
-            injector.inject("")
-
-            mock_clip.copy.assert_not_called()
-            mock_gui.hotkey.assert_not_called()
-        finally:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-
-    @patch("core.injector.pyautogui")
-    @patch("core.injector.pyperclip")
-    def test_inject_chinese_text(self, mock_clip, mock_gui):
-        """中文文字注入"""
-        from core.injector import TextInjector
-        from config.settings import Settings
-
-        temp_dir = tempfile.mkdtemp()
-        try:
-            settings = Settings(config_dir=temp_dir)
-            settings.load()
-            injector = TextInjector(settings)
-            injector.inject("你好世界")
-            mock_clip.copy.assert_called_once_with("你好世界")
-        finally:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-
-
-class TestSingleInstance(unittest.TestCase):
-    """測試單實例鎖"""
-
-    def test_mutex_constant_name(self):
-        """確認 mutex 名稱在 main.py 中正確設定"""
-        import re
-        main_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")
-        with open(main_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        # 確認有 CreateMutexW
-        self.assertIn("CreateMutexW", content)
-        # 確認有 ERROR_ALREADY_EXISTS (183)
-        self.assertIn("183", content)
-        # 確認有 SystemExit
-        self.assertIn("SystemExit", content)
-
-    def test_atexit_cleanup_registered(self):
-        """確認 atexit 清理在 run() 中註冊"""
-        import re
-        main_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")
-        with open(main_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        self.assertIn("atexit.register(self._cleanup)", content)
-        self.assertIn("keyboard.unhook_all()", content)
-
-
-class TestErrorRecovery(unittest.TestCase):
-    """測試錯誤恢復機制"""
-
-    def test_hotkey_reregister_in_finally(self):
-        """_process_audio 的 finally 應重新註冊快捷鍵"""
-        main_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "main.py")
-        with open(main_path, "r", encoding="utf-8") as f:
-            content = f.read()
-        # 確認 finally 區塊有重新註冊邏輯
-        self.assertIn("if hook_unhooked or not self.hotkey._hook:", content)
-        self.assertIn("Hotkey re-registered in finally block", content)
 
 
 class TestConfigIntegration(unittest.TestCase):

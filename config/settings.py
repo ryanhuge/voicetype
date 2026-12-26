@@ -3,7 +3,10 @@
 讀寫 config.json，管理 API Key 和所有應用設定
 """
 
+from copy import deepcopy
 import json
+import sys
+import tempfile
 import logging
 import os
 from pathlib import Path
@@ -12,7 +15,7 @@ logger = logging.getLogger("VoiceType.Settings")
 
 # 有效值定義
 VALID_STT_PROVIDERS = {"groq", "openai", "local"}
-VALID_LLM_PROVIDERS = {"openai", "anthropic", "groq", "ollama"}
+VALID_LLM_PROVIDERS = {"openai", "anthropic", "groq", "ollama", "none"}
 VALID_HOTKEYS = {"RightAlt", "RightCtrl", "F9", "CapsLock", "ScrollLock"}
 VALID_LANGUAGES = {"auto", "zh-TW", "zh-CN", "en", "ja"}
 
@@ -76,12 +79,12 @@ class Settings:
         if config_dir:
             self.config_dir = Path(config_dir)
         else:
-            # Windows: %APPDATA%/voicetype
-            # 其他: ~/.config/voicetype
             if os.name == "nt":
                 base = os.environ.get("APPDATA", os.path.expanduser("~"))
+            elif sys.platform == "darwin":
+                base = Path.home() / "Library" / "Application Support"
             else:
-                base = os.path.expanduser("~/.config")
+                base = os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config"
             self.config_dir = Path(base) / "voicetype"
 
         self.config_path = self.config_dir / "config.json"
@@ -95,7 +98,7 @@ class Settings:
                     saved = json.load(f)
 
                 # 合併預設值（確保新增欄位有預設值）
-                self._config = {**DEFAULT_CONFIG, **saved}
+                self._config = {**deepcopy(DEFAULT_CONFIG), **saved}
 
                 # 合併 apiKeys（避免缺少的 key）
                 default_keys = DEFAULT_CONFIG.get("apiKeys", {})
@@ -105,19 +108,30 @@ class Settings:
                 logger.info("設定已載入: %s", self.config_path)
             except Exception as e:
                 logger.error("設定檔讀取失敗: %s，使用預設值", e)
-                self._config = DEFAULT_CONFIG.copy()
+                self._config = deepcopy(DEFAULT_CONFIG)
         else:
             logger.info("設定檔不存在，建立預設設定...")
-            self._config = DEFAULT_CONFIG.copy()
+            self._config = deepcopy(DEFAULT_CONFIG)
+            if sys.platform.startswith("linux"):
+                self._config["hotkey"] = "F9"
+            if os.name != "nt":
+                self._config["autoStart"] = False
             self.save()
 
         return self._config
 
     def save(self):
         """儲存設定到檔案"""
-        self.config_dir.mkdir(parents=True, exist_ok=True)
-        with open(self.config_path, "w", encoding="utf-8") as f:
-            json.dump(self._config, f, ensure_ascii=False, indent=2)
+        self.config_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.config_dir, delete=False,
+                                         encoding="utf-8") as f:
+            tmp = Path(f.name)
+            try:
+                json.dump(self._config, f, ensure_ascii=False, indent=2)
+                f.close()
+                tmp.replace(self.config_path)
+            finally:
+                tmp.unlink(missing_ok=True)
         logger.info("設定已儲存: %s", self.config_path)
 
     def get_config(self) -> dict:

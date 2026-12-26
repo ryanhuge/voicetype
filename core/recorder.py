@@ -37,15 +37,22 @@ class AudioRecorder:
                 blocksize=1024,
                 callback=self._callback,
             )
-            self._stream.start()
+            try:
+                self._stream.start()
+            except Exception:
+                stream, self._stream = self._stream, None
+                stream.close()
+                raise
 
     def stop(self) -> np.ndarray:
         """停止錄音，回傳音訊 numpy array (int16, 16kHz, mono)"""
         with self._lock:
             if self._stream:
-                self._stream.stop()
-                self._stream.close()
-                self._stream = None
+                stream, self._stream = self._stream, None
+                try:
+                    stream.stop()
+                finally:
+                    stream.close()
 
             if not self._chunks:
                 return np.array([], dtype=np.int16)

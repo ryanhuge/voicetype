@@ -1,1 +1,1 @@
-# VoiceType Core Modules
+__version__ = "0.2.0"

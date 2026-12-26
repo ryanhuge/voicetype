@@ -16,15 +16,15 @@ class LLMProcessor:
 
     def __init__(self, settings):
         self.settings = settings
-        self._target_hwnd = None
 
-    def polish(self, raw_text: str, target_hwnd=None) -> str:
+    def polish(self, raw_text: str, app="") -> str:
         """將 STT 原始文字修飾為乾淨的輸出"""
         cfg = self.settings.get_config()
         provider = cfg.get("llmProvider", "openai")
 
-        # 儲存目標視窗供 _detect_context 使用
-        self._target_hwnd = target_hwnd
+        if provider == "none":
+            return raw_text.strip()
+        cfg = {**cfg, "_app": app.lower()}
 
         # 如果文字很短且乾淨，可以跳過 LLM
         if len(raw_text.strip()) < 3:
@@ -43,7 +43,7 @@ class LLMProcessor:
                 logger.warning("未知 LLM 引擎 %s，直接輸出原文", provider)
                 return raw_text.strip()
         except Exception as e:
-            logger.error("LLM 修飾失敗: %s，回退為原文", e)
+            logger.error("LLM 修飾失敗: %s，回退為原文", type(e).__name__)
             return raw_text.strip()
 
     def _get_system_prompt(self, cfg: dict) -> str:
@@ -60,34 +60,30 @@ class LLMProcessor:
 
         # 語境適應：偵測當前 App
         if cfg.get("contextAware", True):
-            context = self._detect_context()
+            context = self._detect_context(cfg.get("_app", ""))
             if context:
                 base_prompt += f"\n\n當前語境：{context}"
 
+        if not cfg.get("removeFiller", True):
+            base_prompt += "\n優先保留原本的語助詞、重複詞與口頭禪。"
+        if cfg.get("autoFormat", True):
+            base_prompt += "\n僅在口述明確列舉項目或步驟時分行。"
+        else:
+            base_prompt += "\n保留原段落格式，不自行分行或編號。"
         return base_prompt
 
-    def _detect_context(self) -> str:
+    def _detect_context(self, title) -> str:
         """偵測當前使用的 App 來調整語氣"""
-        try:
-            import win32gui
-            # 使用快取的 hwnd，避免再次呼叫 GetForegroundWindow（此時焦點可能已改變）
-            hwnd = getattr(self, '_target_hwnd', None)
-            if not hwnd:
-                hwnd = win32gui.GetForegroundWindow()
-            title = win32gui.GetWindowText(hwnd).lower()
-
-            if any(k in title for k in ["outlook", "gmail", "mail", "thunderbird"]):
-                return "用戶正在撰寫郵件，語氣應正式專業"
-            elif any(k in title for k in ["discord", "line", "messenger", "telegram", "whatsapp"]):
-                return "用戶正在聊天，語氣可以輕鬆口語"
-            elif any(k in title for k in ["slack", "teams"]):
-                return "用戶在工作通訊軟體，語氣應簡潔專業"
-            elif any(k in title for k in ["word", "docs", "notion", "obsidian"]):
-                return "用戶在撰寫文件，語氣應清晰有條理"
-            elif any(k in title for k in ["code", "vscode", "visual studio", "pycharm"]):
-                return "用戶在寫程式，可能是在寫註解或文件，語氣應技術性簡潔"
-        except Exception:
-            pass
+        if any(k in title for k in ["outlook", "gmail", "mail", "thunderbird"]):
+            return "用戶正在撰寫郵件，語氣應正式專業"
+        elif any(k in title for k in ["discord", "line", "messenger", "telegram", "whatsapp"]):
+            return "用戶正在聊天，語氣可以輕鬆口語"
+        elif any(k in title for k in ["slack", "teams"]):
+            return "用戶在工作通訊軟體，語氣應簡潔專業"
+        elif any(k in title for k in ["word", "docs", "notion", "obsidian"]):
+            return "用戶在撰寫文件，語氣應清晰有條理"
+        elif any(k in title for k in ["code", "vscode", "visual studio", "pycharm"]):
+            return "用戶在寫程式，可能是在寫註解或文件，語氣應技術性簡潔"
         return ""
 
     # ── OpenAI 相容介面的參數相容處理 ────────────────────────────────────────
@@ -147,7 +143,7 @@ class LLMProcessor:
         if not api_key:
             raise ValueError("OpenAI API Key 未設定")
 
-        client = OpenAI(api_key=api_key)
+        client = OpenAI(api_key=api_key, timeout=20, max_retries=0)
         model = cfg.get("llmModel", "gpt-5.4-nano")
         effort = cfg.get("llmReasoningEffort", "low")
         system_prompt = self._get_system_prompt(cfg)
@@ -167,26 +163,25 @@ class LLMProcessor:
     # ── Anthropic Claude ─────────────────────────────────────────────────────
 
     def _polish_anthropic(self, raw_text: str, cfg: dict) -> str:
-        import anthropic
+        import requests
 
         api_key = self.settings.get_api_key("anthropic")
         if not api_key:
             raise ValueError("Anthropic API Key 未設定")
-
-        client = anthropic.Anthropic(api_key=api_key)
-        model = cfg.get("llmModel", "claude-haiku-4-5-20251001")
-        system_prompt = self._get_system_prompt(cfg)
-
-        response = client.messages.create(
-            model=model,
-            max_tokens=2048,
-            system=system_prompt,
-            messages=[
-                {"role": "user", "content": raw_text},
-            ],
+        response = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+            json={
+                "model": cfg.get("llmModel", "claude-haiku-4-5-20251001"),
+                "max_tokens": 2048,
+                "system": self._get_system_prompt(cfg),
+                "messages": [{"role": "user", "content": raw_text}],
+            },
+            timeout=20,
         )
-
-        return response.content[0].text.strip()
+        response.raise_for_status()
+        return "".join(block["text"] for block in response.json()["content"]
+                       if block["type"] == "text").strip()
 
     # ── Groq（OpenAI 相容）───────────────────────────────────────────────────
 
@@ -198,7 +193,7 @@ class LLMProcessor:
             raise ValueError("Groq API Key 未設定")
 
         client = OpenAI(
-            api_key=api_key,
+            api_key=api_key, timeout=20, max_retries=0,
             base_url="https://api.groq.com/openai/v1",
         )
         model = cfg.get("llmModel", "openai/gpt-oss-20b")

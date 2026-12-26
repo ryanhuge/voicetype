@@ -225,7 +225,7 @@
     <!-- ═══ API Keys ═══ -->
     <div class="tab-content active" id="tab-api">
       <h2>API 金鑰管理</h2>
-      <p class="desc">金鑰僅儲存在本機設定檔中，不會傳送至任何第三方伺服器</p>
+      <p class="desc">請填入所選服務的金鑰。使用本地辨識並保留原文時可留空。</p>
 
       <div class="section">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
@@ -278,7 +278,7 @@
       </div>
 
       <div class="info-box">
-        🔒 所有 API 金鑰儲存於本機 <code>%APPDATA%/voicetype/config.json</code>，不會上傳至任何雲端服務。
+        API 金鑰儲存在本機。使用雲端服務時，音訊或文字會送至你選擇的服務商。
       </div>
     </div>
 
@@ -388,34 +388,35 @@
 
   <!-- Bottom Bar -->
   <div class="bottom-bar">
-    <button class="btn-secondary" onclick="exportConfig()">⬇ 匯出設定</button>
+    <button class="btn-secondary" onclick="exportConfig()">⬇ 匯出設定（不含金鑰）</button>
     <div style="display:flex;gap:10px;align-items:center">
       <span class="saved-msg" id="saved-msg" style="display:none">✅ 已儲存</span>
       <button class="btn-primary" onclick="saveConfig()">儲存設定</button>
     </div>
   </div>
 
-  <div class="footer">VoiceType v0.1.0 · 設定檔路徑：%APPDATA%/voicetype/config.json</div>
+  <div class="footer">VoiceType</div>
 </div>
 
 <script>
 // ── Data ──────────────────────────────────────────────────────────────────────
-const API_BASE = `http://localhost:${location.port || 18923}`;
+const API_BASE = location.origin;
 
 const STT_PROVIDERS = [
-  { id: "groq", name: "Groq Whisper", desc: "極快、幾乎免費", models: ["whisper-large-v3-turbo", "whisper-large-v3"] },
+  { id: "groq", name: "Groq Whisper", desc: "雲端語音辨識", models: ["whisper-large-v3-turbo", "whisper-large-v3"] },
   { id: "openai", name: "OpenAI Whisper", desc: "高品質、穩定", models: ["whisper-1"] },
-  { id: "local", name: "本地 Whisper", desc: "離線、免費", models: ["tiny", "base", "small", "medium", "large-v3"] },
+  { id: "local", name: "本地 Whisper", desc: "原始碼版需另裝 faster-whisper", models: ["tiny", "base", "small", "medium", "large-v3"] },
 ];
 
 const LLM_PROVIDERS = [
+  { id: "none", name: "保留原文", desc: "只做語音辨識，略過文字修飾", models: [] },
   { id: "openai", name: "OpenAI ChatGPT", desc: "智能修飾首選，穩定可靠", models: ["gpt-5.4-nano", "gpt-4.1-mini", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.4", "gpt-4.1", "gpt-5-nano", "gpt-4o-mini"] },
   { id: "anthropic", name: "Anthropic Claude", desc: "高品質文字處理", models: ["claude-haiku-4-5-20251001", "claude-sonnet-4-5-20250929"] },
   { id: "groq", name: "Groq (開源模型)", desc: "極快推理", models: ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "groq/compound-mini"] },
   { id: "ollama", name: "Ollama 本地", desc: "完全離線", models: ["qwen3:8b", "gemma3:4b", "llama3.2:3b"] },
 ];
 
-const HOTKEYS = [
+let HOTKEYS = [
   { id: "RightAlt", label: "Right Alt" }, { id: "RightCtrl", label: "Right Ctrl" },
   { id: "F9", label: "F9" }, { id: "CapsLock", label: "CapsLock" }, { id: "ScrollLock", label: "Scroll Lock" },
 ];
@@ -427,9 +428,9 @@ const LANGUAGES = [
 
 const SUGGEST_WORDS = ["BNI", "n8n", "Activepieces", "LINE", "RAG", "Whisper", "Claude", "Blender", "Unity"];
 
-const OUTPUT_MODES = [
-  { id: "clipboard", name: "剪貼簿 + 貼上", desc: "複製到剪貼簿後模擬 Ctrl+V（推薦，支援中文）" },
-  { id: "keyboard", name: "模擬鍵盤輸入", desc: "逐字模擬按鍵輸入（僅支援英文字元）" },
+let OUTPUT_MODES = [
+  { id: "clipboard", name: "剪貼簿 + 貼上", desc: "原輸入位置仍可確認時自動貼上，切換視窗後請手動貼上" },
+  { id: "copy", name: "僅複製", desc: "保留在剪貼簿，由你選擇貼上的位置" },
 ];
 
 // ── State ─────────────────────────────────────────────────────────────────────
@@ -438,18 +439,33 @@ let config = {};
 // ── Init ──────────────────────────────────────────────────────────────────────
 async function init() {
   try {
-    const res = await fetch(`${API_BASE}/api/config`);
+    const [res, info] = await Promise.all([fetch("/api/config"), fetch("/api/health")]);
+    if (!res.ok || !info.ok) throw new Error();
     config = await res.json();
+    const { platform, version, path } = await info.json();
+    document.querySelector(".footer").textContent = 'VoiceType ' + version + ' · ' + platform + ' · ' + path;
+    document.body.dataset.platform = platform;
+    if (config.outputMode === "keyboard") config.outputMode = "clipboard";
+    const hint = document.getElementById("hotkeys").previousElementSibling;
+    hint.textContent = "按住說話，放開辨識。變更快捷鍵後，請從選單重新載入設定。";
+    if (platform === "macOS") {
+      HOTKEYS = HOTKEYS.slice(0, 3);
+      HOTKEYS[0].label = "右 Option";
+      if (!HOTKEYS.some(h => h.id === config.hotkey)) config.hotkey = "RightAlt";
+    }
+    if (platform.includes("Wayland")) {
+      HOTKEYS = [];
+      hint.textContent = "從系統匣切換錄音，或在 Ubuntu 自訂快捷鍵執行 voicetype --toggle。完成後按 Ctrl+V 貼上。";
+      OUTPUT_MODES = OUTPUT_MODES.filter(item => item.id === "copy");
+      config.outputMode = "copy";
+    }
+    for (const provider of ["groq", "openai", "anthropic", "ollama"]) {
+      document.getElementById("key-" + provider).oninput = e => config.apiKeys[provider] = e.target.value;
+    }
+    document.getElementById("system-prompt").oninput = e => config.systemPrompt = e.target.value;
   } catch {
-    // 離線模式：使用預設值
-    config = {
-      sttProvider: "groq", llmProvider: "openai",
-      sttModel: "whisper-large-v3-turbo", llmModel: "gpt-5.4-nano",
-      apiKeys: { groq: "", openai: "", anthropic: "", ollama: "http://localhost:11434" },
-      hotkey: "RightAlt", language: "auto", outputMode: "clipboard",
-      removeFiller: true, autoFormat: true, contextAware: true,
-      dictionary: [], systemPrompt: "",
-    };
+    document.querySelector(".footer").textContent = "無法載入設定，請從 VoiceType 選單重新開啟。";
+    return;
   }
   render();
 }
@@ -484,7 +500,7 @@ function render() {
   // LLM Providers
   renderProviders("llm-providers", LLM_PROVIDERS, config.llmProvider, (id) => {
     config.llmProvider = id;
-    config.llmModel = LLM_PROVIDERS.find(p => p.id === id).models[0];
+    config.llmModel = LLM_PROVIDERS.find(p => p.id === id).models[0] || "";
     render();
   });
 
@@ -531,7 +547,7 @@ function renderChips(containerId, items, activeItem, onClick) {
 
 function renderFeatures() {
   const features = [
-    { key: "autoStart", label: "隨 Windows 啟動", desc: "系統開機時自動啟動 VoiceType" },
+    ...(document.body.dataset.platform === "Windows" ? [{ key: "autoStart", label: "隨 Windows 啟動", desc: "登入時啟動 VoiceType" }] : []),
     { key: "removeFiller", label: "去除口頭禪", desc: "移除「嗯」「啊」「那個」等贅字" },
     { key: "autoFormat", label: "自動格式化", desc: "列表、步驟自動結構化" },
     { key: "contextAware", label: "語境適應", desc: "根據當前 App 自動調整語氣" },
@@ -569,12 +585,17 @@ function renderDictionary() {
   if (dict.length === 0) {
     list.innerHTML = '<div class="empty">尚未添加任何詞彙</div>';
   } else {
-    list.innerHTML = dict.map(w => `
-      <div class="word-tag">${w}<button class="remove" data-word="${w}">✕</button></div>
-    `).join("");
-    list.querySelectorAll('.remove').forEach(btn => {
-      btn.onclick = () => { removeWord(btn.dataset.word); };
-    });
+    list.replaceChildren(...dict.map(word => {
+      const tag = document.createElement("div");
+      tag.className = "word-tag";
+      tag.textContent = word;
+      const remove = document.createElement("button");
+      remove.className = "remove";
+      remove.textContent = "✕";
+      remove.onclick = () => removeWord(word);
+      tag.append(remove);
+      return tag;
+    }));
   }
 
   // Suggest chips
@@ -690,13 +711,15 @@ async function saveConfig() {
   config.systemPrompt = document.getElementById("system-prompt").value;
 
   try {
-    await fetch(`${API_BASE}/api/config`, {
+    const response = await fetch(`${API_BASE}/api/config`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(config),
     });
+    if (!response.ok) throw new Error();
   } catch {
-    // 離線模式
+    alert("未能儲存，請確認 VoiceType 正在執行。");
+    return;
   }
 
   const msg = document.getElementById("saved-msg");
@@ -713,7 +736,7 @@ function exportConfig() {
   };
   config.systemPrompt = document.getElementById("system-prompt").value;
 
-  const blob = new Blob([JSON.stringify(config, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ ...config, apiKeys: {} }, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "voicetype-config.json";

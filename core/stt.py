@@ -14,6 +14,19 @@ logger = logging.getLogger("VoiceType.STT")
 LANGUAGE_MAP = {"zh-TW": "zh", "zh-CN": "zh", "en": "en", "ja": "ja"}
 
 
+def dictionary_prompt(words, limit=890):
+    """Keep whole words within the provider's UTF-8 byte budget."""
+    parts = []
+    used = 0
+    for word in words:
+        size = len(word.encode("utf-8")) + bool(parts)
+        if used + size > limit:
+            break
+        parts.append(word)
+        used += size
+    return ",".join(parts) or None
+
+
 class SpeechToText:
     """語音轉文字引擎"""
 
@@ -28,46 +41,22 @@ class SpeechToText:
         language = cfg.get("language", "auto")
         dictionary = cfg.get("dictionary", [])
 
-        # 組合自訂詞彙作為 Whisper prompt（Groq 限制 896 bytes）
-        whisper_prompt = None
-        if dictionary:
-            # 用逗號分隔（1 byte）而非「、」（3 bytes）節省空間
-            parts = []
-            current_bytes = 0
-            for word in dictionary:
-                word_bytes = len(word.encode("utf-8"))
-                sep_bytes = 1 if parts else 0  # 逗號 1 byte
-                if current_bytes + sep_bytes + word_bytes > 890:
-                    logger.warning("Dictionary prompt truncated at %d bytes (limit 896)", current_bytes)
-                    break
-                parts.append(word)
-                current_bytes += sep_bytes + word_bytes
-            whisper_prompt = ",".join(parts) if parts else None
+        whisper_prompt = dictionary_prompt(dictionary)
 
-        if provider == "groq":
-            return self._transcribe_groq(audio, model, language, whisper_prompt)
-        elif provider == "openai":
-            return self._transcribe_openai(audio, model, language, whisper_prompt)
-        elif provider == "local":
-            return self._transcribe_local(audio, model, language)
-        else:
+        if provider == "local":
+            return self._transcribe_local(audio, model, language, whisper_prompt)
+        if provider not in ("groq", "openai"):
             raise ValueError(f"不支援的 STT 引擎: {provider}")
+        return self._transcribe_cloud(provider, audio, model, language, whisper_prompt)
 
-    # ── Groq Whisper ─────────────────────────────────────────────────────────
-
-    def _transcribe_groq(self, audio, model, language, prompt):
-        """使用 Groq API 進行語音辨識（OpenAI 相容介面）"""
+    def _transcribe_cloud(self, provider, audio, model, language, prompt):
         from openai import OpenAI
 
-        api_key = self.settings.get_api_key("groq")
+        api_key = self.settings.get_api_key(provider)
         if not api_key:
-            raise ValueError("Groq API Key 未設定")
-
-        client = OpenAI(
-            api_key=api_key,
-            base_url="https://api.groq.com/openai/v1",
-        )
-
+            raise ValueError(f"{provider} API Key 未設定")
+        options = {"base_url": "https://api.groq.com/openai/v1"} if provider == "groq" else {}
+        client = OpenAI(api_key=api_key, timeout=25, max_retries=0, **options)
         wav_bytes = audio_to_wav_bytes(audio)
         audio_file = io.BytesIO(wav_bytes)
         audio_file.name = "recording.wav"
@@ -86,45 +75,16 @@ class SpeechToText:
         result = client.audio.transcriptions.create(**kwargs)
         return result.strip() if isinstance(result, str) else result.text.strip()
 
-    # ── OpenAI Whisper ───────────────────────────────────────────────────────
-
-    def _transcribe_openai(self, audio, model, language, prompt):
-        """使用 OpenAI Whisper API"""
-        from openai import OpenAI
-
-        api_key = self.settings.get_api_key("openai")
-        if not api_key:
-            raise ValueError("OpenAI API Key 未設定")
-
-        client = OpenAI(api_key=api_key)
-
-        wav_bytes = audio_to_wav_bytes(audio)
-        audio_file = io.BytesIO(wav_bytes)
-        audio_file.name = "recording.wav"
-
-        kwargs = {
-            "model": model,
-            "file": audio_file,
-            "response_format": "text",
-        }
-        if language and language != "auto":
-            kwargs["language"] = LANGUAGE_MAP.get(language, language)
-        if prompt:
-            kwargs["prompt"] = prompt
-
-        result = client.audio.transcriptions.create(**kwargs)
-        return result.strip() if isinstance(result, str) else result.text.strip()
-
     # ── 本地 Whisper ─────────────────────────────────────────────────────────
 
-    def _transcribe_local(self, audio, model, language):
+    def _transcribe_local(self, audio, model, language, prompt):
         """使用本地 faster-whisper 模型"""
         try:
             from faster_whisper import WhisperModel
         except ImportError:
             raise ImportError(
                 "本地 Whisper 需要安裝 faster-whisper：\n"
-                "pip install faster-whisper --break-system-packages"
+                "pip install faster-whisper"
             )
 
         # 快取模型實例
@@ -140,6 +100,8 @@ class SpeechToText:
         if language and language != "auto":
             kwargs["language"] = LANGUAGE_MAP.get(language, language)
 
-        segments, info = self._local_model.transcribe(audio_f32, **kwargs)
+        if prompt:
+            kwargs["initial_prompt"] = prompt
+        segments, _ = self._local_model.transcribe(audio_f32, **kwargs)
         text = " ".join(seg.text for seg in segments)
         return text.strip()

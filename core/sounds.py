@@ -7,7 +7,14 @@
 import logging
 import threading
 
-import winsound
+import sys
+import subprocess
+import shutil
+
+if sys.platform == "win32":
+    import winsound
+else:
+    winsound = None
 
 logger = logging.getLogger("VoiceType.Sounds")
 
@@ -15,7 +22,14 @@ logger = logging.getLogger("VoiceType.Sounds")
 def _beep(freq: int, duration_ms: int):
     """在背景執行緒播放 beep"""
     try:
-        winsound.Beep(freq, duration_ms)
+        if winsound:
+            winsound.Beep(freq, duration_ms)
+        elif sys.platform == "darwin":
+            sound = "Tink" if freq == 500 else "Pop"
+            subprocess.run(["afplay", f"/System/Library/Sounds/{sound}.aiff"], timeout=3)
+        elif shutil.which("canberra-gtk-play"):
+            name = "audio-volume-change" if freq == 500 else "complete"
+            subprocess.run(["canberra-gtk-play", "-i", name], timeout=3)
     except Exception as e:
         logger.debug("Beep failed: %s", e)
 

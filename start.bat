@@ -1,10 +1,11 @@
 @echo off
+cd /d "%~dp0"
 chcp 65001 >nul 2>&1
 title VoiceType - Install and Launch
 
 echo.
 echo  ==========================================
-echo    VoiceType v0.1.0
+echo    VoiceType v0.2.0
 echo  ==========================================
 echo.
 
