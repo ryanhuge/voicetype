@@ -2,6 +2,12 @@
 
 All notable changes to VoiceType will be documented in this file.
 
+## [0.2.1](https://github.com/ryanhuge/voicetype/releases/tag/v0.2.1) · 2026-12-27
+
+- 新增自動備援。辨識依序使用 Groq、OpenAI、本機 Whisper，修飾依序使用 OpenAI、Groq、Claude、保留原文。
+- 依照限流等待時間自動重試首選，跳過沒有金鑰的服務，並在系統匣顯示實際使用的服務。
+- 各平台內含多語 Whisper Tiny 及推論引擎。Ubuntu 安裝包改為 amd64 架構。
+
 ## [0.2.0](https://github.com/ryanhuge/voicetype/releases/tag/v0.2.0) · 2026-12-27
 
 - 共用錄音與辨識流程，加入 macOS、Ubuntu X11 及 Wayland 桌面支援。
