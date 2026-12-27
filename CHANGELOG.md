@@ -2,13 +2,13 @@
 
 All notable changes to VoiceType will be documented in this file.
 
-## 0.2.0 跨平台預覽版
+## [0.2.0](https://github.com/ryanhuge/voicetype/releases/tag/v0.2.0) · 2026-12-27
 
 - 共用錄音與辨識流程，加入 macOS、Ubuntu X11 及 Wayland 桌面支援。
 - 保留焦點並在目的地變更時改為僅複製，防止逾時結果誤貼。
 - 增加保留原文、設定匯出排除 API 金鑰，以及各平台的打包與測試工具。
 
-## [Unreleased] - 2026-03-03
+## 開發紀錄 · 2026-03-03
 
 ### 🎯 Major Improvements
 
