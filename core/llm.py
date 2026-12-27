@@ -6,6 +6,7 @@ LLM 智能修飾模組
 
 import logging
 
+from core.routing import LLM, Router, Unavailable, ensure_active, record
 from config.settings import DEFAULT_SYSTEM_PROMPT
 
 logger = logging.getLogger("VoiceType.LLM")
@@ -16,35 +17,27 @@ class LLMProcessor:
 
     def __init__(self, settings):
         self.settings = settings
+        self.router = Router("llm", LLM)
 
     def polish(self, raw_text: str, app="") -> str:
         """將 STT 原始文字修飾為乾淨的輸出"""
         cfg = self.settings.get_config()
-        provider = cfg.get("llmProvider", "openai")
+        raw_text = raw_text.strip()
+        if cfg.get("llmProvider") == "none" or len(raw_text) < 3:
+            record("llm", "none")
+            return raw_text
 
-        if provider == "none":
-            return raw_text.strip()
-        cfg = {**cfg, "_app": app.lower()}
+        engines = {"openai": self._polish_openai, "groq": self._polish_groq,
+                   "anthropic": self._polish_anthropic, "ollama": self._polish_ollama}
 
-        # 如果文字很短且乾淨，可以跳過 LLM
-        if len(raw_text.strip()) < 3:
-            return raw_text.strip()
+        def invoke(provider, model):
+            return engines[provider](raw_text, {**cfg, "_app": app.lower(), "llmModel": model})
 
         try:
-            if provider == "openai":
-                return self._polish_openai(raw_text, cfg)
-            elif provider == "anthropic":
-                return self._polish_anthropic(raw_text, cfg)
-            elif provider == "groq":
-                return self._polish_groq(raw_text, cfg)
-            elif provider == "ollama":
-                return self._polish_ollama(raw_text, cfg)
-            else:
-                logger.warning("未知 LLM 引擎 %s，直接輸出原文", provider)
-                return raw_text.strip()
-        except Exception as e:
-            logger.error("LLM 修飾失敗: %s，回退為原文", type(e).__name__)
-            return raw_text.strip()
+            return self.router.run(cfg, self.settings, invoke)
+        except Unavailable:
+            record("llm", "none")
+            return raw_text
 
     def _get_system_prompt(self, cfg: dict) -> str:
         """取得系統提示詞（含語境資訊與自訂字典）"""
@@ -112,6 +105,7 @@ class LLMProcessor:
             legacy_tokens = False
 
         while True:
+            ensure_active()
             kwargs = {"model": model, "messages": messages}
             kwargs["max_tokens" if legacy_tokens else "max_completion_tokens"] = 4096
             if send_reasoning:
@@ -143,7 +137,7 @@ class LLMProcessor:
         if not api_key:
             raise ValueError("OpenAI API Key 未設定")
 
-        client = OpenAI(api_key=api_key, timeout=20, max_retries=0)
+        client = OpenAI(api_key=api_key, timeout=10, max_retries=0)
         model = cfg.get("llmModel", "gpt-5.4-nano")
         effort = cfg.get("llmReasoningEffort", "low")
         system_prompt = self._get_system_prompt(cfg)
@@ -172,12 +166,12 @@ class LLMProcessor:
             "https://api.anthropic.com/v1/messages",
             headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
             json={
-                "model": cfg.get("llmModel", "claude-haiku-4-5-20251001"),
+                "model": cfg.get("llmModel", "claude-haiku-5-5"),
                 "max_tokens": 2048,
                 "system": self._get_system_prompt(cfg),
                 "messages": [{"role": "user", "content": raw_text}],
             },
-            timeout=20,
+            timeout=10,
         )
         response.raise_for_status()
         return "".join(block["text"] for block in response.json()["content"]
@@ -193,7 +187,7 @@ class LLMProcessor:
             raise ValueError("Groq API Key 未設定")
 
         client = OpenAI(
-            api_key=api_key, timeout=20, max_retries=0,
+            api_key=api_key, timeout=10, max_retries=0,
             base_url="https://api.groq.com/openai/v1",
         )
         model = cfg.get("llmModel", "openai/gpt-oss-20b")

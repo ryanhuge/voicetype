@@ -20,7 +20,7 @@ class VoiceType:
         self.desktop = create_desktop(settings)
         self.session = Dictation(AudioRecorder(), SpeechToText(settings), LLMProcessor(settings),
                                  self.desktop, self._status,
-                                 timeout=180 if settings.get_config()["sttProvider"] == "local" else 30)
+                                 timeout=180)
         self.tray = None
         self.control = None
         self.message = "就緒"
@@ -50,8 +50,9 @@ class VoiceType:
         if self.session.state != "idle":
             return
         self.desktop.stop()
-        cfg = self.settings.load()
-        self.session.timeout = 180 if cfg["sttProvider"] == "local" else 30
+        self.settings.load()
+        self.session.stt.router.reset()
+        self.session.llm.router.reset()
         self._listen()
 
     def _listen(self):
@@ -119,6 +120,7 @@ def main():
     parser = argparse.ArgumentParser(description="VoiceType")
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--toggle", action="store_true", help="Ubuntu desktop recording shortcut")
+    parser.add_argument("--check-local", action="store_true", help="Run offline Whisper fallback test")
     parser.add_argument("--check", action="store_true", help="Verify runtime imports and tray menu")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
@@ -135,6 +137,21 @@ def main():
     if os.name == "nt":
         import ctypes
         ctypes.windll.ole32.CoInitializeEx(None, 2)
+    if args.check_local:
+        import tempfile
+        import numpy as np
+        from core.stt import SpeechToText
+        from core.routing import track_route
+        with tempfile.TemporaryDirectory() as directory, track_route(lambda: True) as steps:
+            settings = Settings(directory)
+            settings.load()
+            settings.get_config()["language"] = "en"
+            SpeechToText(settings).transcribe(np.zeros(16000, dtype=np.int16))
+            if steps.get("stt") != "Whisper":
+                raise RuntimeError("Offline fallback unavailable")
+            if sys.stdout:
+                print(f"VoiceType {__version__} Whisper OK")
+        return
     if args.check:
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
@@ -162,4 +179,6 @@ def main():
 
 
 if __name__ == "__main__":
+    from multiprocessing import freeze_support
+    freeze_support()
     main()

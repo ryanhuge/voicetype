@@ -3,6 +3,7 @@ import logging
 import threading
 from dataclasses import dataclass
 from queue import SimpleQueue
+from core.routing import track_route
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ class Dictation:
         self.state = "idle"
         self._events = SimpleQueue()
         self._timer = None
+        self._raw = ""
         self._job = None
         self._closed = threading.Event()
         self._worker = threading.Thread(target=self._loop, daemon=True)
@@ -53,6 +55,7 @@ class Dictation:
         if self._timer:
             self._timer.cancel()
             self._timer = None
+        self._raw = ""
         self._job = None
         self.state = "idle"
         self.status(message, icon)
@@ -84,6 +87,7 @@ class Dictation:
                         continue
                     self.state = "processing"
                     self.status("辨識中", "processing")
+                    self._raw = ""
                     job = self._job = object()
                     self._timer = threading.Timer(
                         self.timeout, self._events.put, args=(("timeout", job),)
@@ -93,29 +97,42 @@ class Dictation:
                     threading.Thread(target=self._recognize, args=(job, audio, self._target),
                                      daemon=True).start()
                 elif args and args[0] is self._job:
-                    if action == "timeout":
-                        self._finish("辨識逾時，請重試", "error")
+                    if action == "raw":
+                        self._raw = args[1]
+                    elif action == "timeout":
+                        if self._raw:
+                            self._deliver(self._raw, "修飾逾時，保留原文")
+                        else:
+                            self._finish("辨識逾時，請重試", "error")
                     elif action == "error":
                         self._finish("辨識失敗，請檢查設定", "error")
                     elif action == "result":
-                        text = args[1]
-                        if not text:
-                            self._finish("未辨識到語音")
-                        elif self.output.deliver(text, self._target):
-                            self._finish()
-                        else:
-                            self._finish("已複製，請手動貼上")
+                        self._deliver(args[1], args[2])
             except Exception as exc:
                 logger.error("Dictation %s failed (%s)", action, type(exc).__name__)
                 self._finish("操作失敗，請檢查麥克風或輸出設定", "error")
 
+    def _deliver(self, text, route):
+        if not text:
+            self._finish("未辨識到語音")
+        elif self.output.deliver(text, self._target):
+            self._finish(route or "就緒")
+        else:
+            self._finish("已複製，請手動貼上" + (f" · {route}" if route else ""))
+
     def _recognize(self, job, audio, target):
+        def active():
+            return not self._closed.is_set() and job is self._job
+
         try:
-            raw = self.stt.transcribe(audio).strip()
-            if self._closed.is_set() or job is not self._job:
-                return
-            text = self.llm.polish(raw, app=target.app if target else "") if raw else ""
-            self._events.put(("result", job, (text or "").strip() or raw))
+            with track_route(active) as steps:
+                raw = self.stt.transcribe(audio).strip()
+                if not active():
+                    return
+                self._events.put(("raw", job, raw))
+                text = self.llm.polish(raw, app=target.app if target else "") if raw else ""
+                self._events.put(("result", job, (text or "").strip() or raw,
+                                  " → ".join(steps.values())))
         except Exception as exc:
             logger.error("Speech processing failed (%s)", type(exc).__name__)
             self._events.put(("error", job))

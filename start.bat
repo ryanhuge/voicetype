@@ -5,7 +5,7 @@ title VoiceType - Install and Launch
 
 echo.
 echo  ==========================================
-echo    VoiceType v0.2.0
+echo    VoiceType v0.2.1
 echo  ==========================================
 echo.
 

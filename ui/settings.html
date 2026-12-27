@@ -277,7 +277,15 @@
         </div>
       </div>
 
+      <div class="section">
+        <div class="toggle-row">
+          <div class="label">自動備援路由</div>
+          <button id="fallback" class="toggle" role="switch" aria-label="自動備援路由"><div class="dot"></div></button>
+        </div>
+        <div class="section-desc" id="routes"></div>
+      </div>
       <div class="info-box">
+        備援會將同一段錄音或文字交給下一家已設定金鑰的服務，可能產生費用。未設定金鑰的服務會略過。<br>
         API 金鑰儲存在本機。使用雲端服務時，音訊或文字會送至你選擇的服務商。
       </div>
     </div>
@@ -405,13 +413,13 @@ const API_BASE = location.origin;
 const STT_PROVIDERS = [
   { id: "groq", name: "Groq Whisper", desc: "雲端語音辨識", models: ["whisper-large-v3-turbo", "whisper-large-v3"] },
   { id: "openai", name: "OpenAI Whisper", desc: "高品質、穩定", models: ["whisper-1"] },
-  { id: "local", name: "本地 Whisper", desc: "原始碼版需另裝 faster-whisper", models: ["tiny", "base", "small", "medium", "large-v3"] },
+  { id: "local", name: "本地 Whisper", desc: "內建 Tiny，多語離線辨識", models: ["tiny", "base", "small", "medium", "large-v3"] },
 ];
 
 const LLM_PROVIDERS = [
   { id: "none", name: "保留原文", desc: "只做語音辨識，略過文字修飾", models: [] },
   { id: "openai", name: "OpenAI ChatGPT", desc: "智能修飾首選，穩定可靠", models: ["gpt-5.4-nano", "gpt-4.1-mini", "gpt-5.4-mini", "gpt-5.6-luna", "gpt-5.4", "gpt-4.1", "gpt-5-nano", "gpt-4o-mini"] },
-  { id: "anthropic", name: "Anthropic Claude", desc: "高品質文字處理", models: ["claude-haiku-4-5-20251001", "claude-sonnet-4-5-20250929"] },
+  { id: "anthropic", name: "Anthropic Claude", desc: "高品質文字處理", models: ["claude-haiku-5-5", "claude-haiku-4-5-20251001", "claude-sonnet-4-5-20250929"] },
   { id: "groq", name: "Groq (開源模型)", desc: "極快推理", models: ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "groq/compound-mini"] },
   { id: "ollama", name: "Ollama 本地", desc: "完全離線", models: ["qwen3:8b", "gemma3:4b", "llama3.2:3b"] },
 ];
@@ -472,6 +480,19 @@ async function init() {
 
 // ── Render ────────────────────────────────────────────────────────────────────
 function render() {
+  const fallback = document.getElementById("fallback");
+  fallback.className = "toggle " + (config.autoFallback ? "on" : "off");
+  fallback.setAttribute("aria-checked", String(!!config.autoFallback));
+  fallback.onclick = () => { config.autoFallback = !config.autoFallback; render(); };
+  const labels = {groq:"Groq", openai:"OpenAI", local:"本機 Whisper", anthropic:"Claude", none:"原文", ollama:"Ollama"};
+  function chain(first, order) {
+    const tail = config.autoFallback && order.includes(first) && first !== "local"
+      ? order.filter(p => p !== first) : [];
+    return [first, ...tail].map(p => labels[p]).join(" → ");
+  }
+  document.getElementById("routes").textContent = "辨識：" + chain(config.sttProvider, ["groq","openai","local"]) +
+    "。修飾：" + chain(config.llmProvider, ["openai","groq","anthropic"]) + (config.llmProvider === "none" ? "" : " → 原文");
+
   // API Keys
   document.getElementById("key-groq").value = config.apiKeys?.groq || "";
   document.getElementById("key-openai").value = config.apiKeys?.openai || "";

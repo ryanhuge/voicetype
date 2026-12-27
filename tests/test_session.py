@@ -76,6 +76,25 @@ class TestSession(unittest.TestCase):
         self.assertTrue(done.wait(2))
         self.desktop.copy.assert_called_once_with("我是測試。")
 
+    def test_timeout_during_polish_delivers_raw_only_once(self):
+        self.session.timeout = 0.1
+        resume, done = threading.Event(), threading.Event()
+
+        def late(text, app):
+            resume.wait(3)
+            done.set()
+            return "late"
+
+        self.llm.polish.side_effect = late
+        self.assertIn("保留原文", self.dictate()[0])
+        resume.set()
+        self.assertTrue(done.wait(2))
+        self.session.timeout = 2
+        self.llm.polish.side_effect = None
+        self.dictate()
+        self.assertEqual([c.args[0] for c in self.desktop.copy.call_args_list],
+                         ["我是測試", "我是測試。"])
+
     def test_recovery_from_device_and_provider_failures(self):
         self.recorder.start.side_effect = OSError()
         self.session.press()

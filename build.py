@@ -41,6 +41,7 @@ def build():
     if sys.platform != "win32":
         raise SystemExit("Use the macOS or Ubuntu platform build script.")
 
+    subprocess.check_call([sys.executable, "packaging/prepare_model.py"], cwd=ROOT)
     # 確認 icon 存在，沒有就建立一個
     icon_path = ROOT / "assets" / "icon.ico"
     if not icon_path.exists():
@@ -58,6 +59,11 @@ def build():
         # 嵌入資料檔
         f"--add-data=ui/settings.html{os.pathsep}ui",
         # Hidden imports（PyInstaller 可能漏抓的模組）
+        f"--add-data=assets/whisper-tiny{os.pathsep}assets/whisper-tiny",
+        f"--add-data=assets/WHISPER-LICENSE.txt{os.pathsep}assets",
+        "--collect-binaries=ctranslate2",
+        "--collect-submodules=av",
+        "--collect-data=faster_whisper",
         "--hidden-import=pystray._win32",
         "--hidden-import=PIL.Image",
         "--hidden-import=sounddevice",
@@ -93,7 +99,7 @@ def build():
         "--exclude-module=pytest",
         "--exclude-module=yapf",
         "--exclude-module=parso",
-        "--exclude-module=sqlite3",
+        "--exclude-module=onnxruntime",
         "--exclude-module=websockets",
         # 主程式
         f"--manifest={ROOT / 'assets' / 'VoiceType.exe.manifest'}",

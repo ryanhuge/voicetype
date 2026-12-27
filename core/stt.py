@@ -5,6 +5,9 @@
 
 import io
 import logging
+import threading
+from pathlib import Path
+from core.routing import Router, STT, ensure_active
 import numpy as np
 from core.recorder import audio_to_wav_bytes
 
@@ -32,22 +35,23 @@ class SpeechToText:
 
     def __init__(self, settings):
         self.settings = settings
+        self.router = Router("stt", STT)
+        self._local_lock = threading.Lock()
 
     def transcribe(self, audio: np.ndarray) -> str:
         """將音訊轉為文字"""
         cfg = self.settings.get_config()
-        provider = cfg.get("sttProvider", "groq")
-        model = cfg.get("sttModel", "whisper-large-v3-turbo")
         language = cfg.get("language", "auto")
-        dictionary = cfg.get("dictionary", [])
+        prompt = dictionary_prompt(cfg.get("dictionary", []))
 
-        whisper_prompt = dictionary_prompt(dictionary)
+        def invoke(provider, model):
+            if provider == "local":
+                with self._local_lock:
+                    ensure_active()
+                    return self._transcribe_local(audio, model, language, prompt)
+            return self._transcribe_cloud(provider, audio, model, language, prompt)
 
-        if provider == "local":
-            return self._transcribe_local(audio, model, language, whisper_prompt)
-        if provider not in ("groq", "openai"):
-            raise ValueError(f"不支援的 STT 引擎: {provider}")
-        return self._transcribe_cloud(provider, audio, model, language, whisper_prompt)
+        return self.router.run(cfg, self.settings, invoke)
 
     def _transcribe_cloud(self, provider, audio, model, language, prompt):
         from openai import OpenAI
@@ -56,7 +60,7 @@ class SpeechToText:
         if not api_key:
             raise ValueError(f"{provider} API Key 未設定")
         options = {"base_url": "https://api.groq.com/openai/v1"} if provider == "groq" else {}
-        client = OpenAI(api_key=api_key, timeout=25, max_retries=0, **options)
+        client = OpenAI(api_key=api_key, timeout=15, max_retries=0, **options)
         wav_bytes = audio_to_wav_bytes(audio)
         audio_file = io.BytesIO(wav_bytes)
         audio_file.name = "recording.wav"
@@ -90,13 +94,16 @@ class SpeechToText:
         # 快取模型實例
         if not hasattr(self, "_local_model") or self._local_model_name != model:
             logger.info("載入本地 Whisper 模型: %s ...", model)
-            self._local_model = WhisperModel(model, device="auto", compute_type="auto")
+            bundled = Path(__file__).resolve().parent.parent / "assets" / "whisper-tiny"
+            source = str(bundled) if model == "tiny" and bundled.is_dir() else model
+            self._local_model = WhisperModel(source, device="cpu", compute_type="int8",
+                                             cpu_threads=4)
             self._local_model_name = model
 
         # faster-whisper 需要 float32 音訊
         audio_f32 = audio.astype(np.float32) / 32768.0
 
-        kwargs = {"beam_size": 5}
+        kwargs = {"beam_size": 3, "condition_on_previous_text": False}
         if language and language != "auto":
             kwargs["language"] = LANGUAGE_MAP.get(language, language)
 

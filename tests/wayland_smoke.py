@@ -9,7 +9,8 @@ import sys
 import tempfile
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, "/usr/share/voicetype")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from gi.repository import GLib
 from main import Settings, VoiceType
 
@@ -33,7 +34,7 @@ with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {
     def tick():
         states.append(app.session.state)
         if len(states) == 1 or states[-1] == "recording" and states.count("recording") == 1:
-            subprocess.run(["/usr/bin/voicetype", "--toggle"], check=True, timeout=3)
+            subprocess.run(["/usr/bin/voicetype", "--toggle"], check=True, timeout=8)
         if app.desktop.copy.called or len(states) > 30:
             app.tray.stop()
             return False

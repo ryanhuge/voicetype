@@ -24,3 +24,5 @@ Desktop.ini
 .venv-mac/
 .venv/
 !packaging/macos/VoiceType.spec
+
+/assets/whisper-tiny/

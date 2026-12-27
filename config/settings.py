@@ -21,6 +21,7 @@ VALID_LANGUAGES = {"auto", "zh-TW", "zh-CN", "en", "ja"}
 
 # 預設設定
 DEFAULT_CONFIG = {
+    "autoFallback": True,
     "sttProvider": "groq",
     "llmProvider": "openai",
     "sttModel": "whisper-large-v3-turbo",

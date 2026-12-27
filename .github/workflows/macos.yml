@@ -2,10 +2,14 @@ name: Build macOS
 on:
   workflow_dispatch:
   push:
+    branches: ['feature/**', 'refactor/**']
     paths:
       - '.github/workflows/macos.yml'
       - 'packaging/macos/**'
-      - 'core/desktop/macos.py'
+      - 'core/**'
+      - 'packaging/prepare_model.py'
+      - 'requirements.txt'
+      - 'main.py'
 
 permissions:
   contents: read
@@ -40,6 +44,7 @@ jobs:
           plutil -lint "$app/Contents/Info.plist"
           lipo "$app/Contents/MacOS/VoiceType" -verify_arch "$arch"
           "$app/Contents/MacOS/VoiceType" --check
+          HF_HUB_OFFLINE=1 "$app/Contents/MacOS/VoiceType" --check-local
       - uses: actions/upload-artifact@v7
         with:
           name: VoiceType-macOS-${{ matrix.arch }}
