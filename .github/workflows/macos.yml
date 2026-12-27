@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             arch: arm64
           - os: macos-15-intel
             arch: x86_64
@@ -38,7 +38,7 @@ jobs:
           ditto -x -k "dist/macos/VoiceType-$arch.zip" "$temp_dir"
           app="$temp_dir/VoiceType.app"
           plutil -lint "$app/Contents/Info.plist"
-          lipo -verify_arch "$arch" "$app/Contents/MacOS/VoiceType"
+          lipo "$app/Contents/MacOS/VoiceType" -verify_arch "$arch"
           "$app/Contents/MacOS/VoiceType" --check
       - uses: actions/upload-artifact@v7
         with:
