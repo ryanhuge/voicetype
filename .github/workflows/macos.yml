@@ -1,0 +1,49 @@
+name: Build macOS
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/macos.yml'
+      - 'packaging/macos/**'
+      - 'core/desktop/macos.py'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Build and test VoiceType.app
+        run: bash "packaging/macos/Build VoiceType.command"
+      - name: Verify the packaged application
+        run: |
+          arch="${{ matrix.arch }}"
+          temp_dir="$(mktemp -d)"
+          ditto -x -k "dist/macos/VoiceType-$arch.zip" "$temp_dir"
+          app="$temp_dir/VoiceType.app"
+          plutil -lint "$app/Contents/Info.plist"
+          lipo -verify_arch "$arch" "$app/Contents/MacOS/VoiceType"
+          "$app/Contents/MacOS/VoiceType" --check
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VoiceType-macOS-${{ matrix.arch }}
+          path: dist/macos/VoiceType-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
